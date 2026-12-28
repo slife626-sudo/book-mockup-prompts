@@ -6,7 +6,9 @@ let items = [], ready = false, cat = '';
 let current = null, editing = null;
 let picked = null; // {blob: promise, w, h, show, url}; url is set once uploaded, so a retry does not upload again
 let pick = 0; // numbers each image choice, so a slow one cannot land in the wrong form
-let armed = false, toastTimer;
+let toastTimer, asked = null;
+let key = ''; // the delete password, kept on this device once the server has accepted it
+try { key = localStorage.getItem('deleteKey') || ''; } catch { /* blocked: ask each visit */ }
 const work = new Map();    // id → {state, error, row, fresh, gone, running, dirty}: changes not on the server yet
 const touched = new Set(); // ids changed on this page; the local copy is newer than a list still loading
 const cards = new WeakMap();
@@ -38,7 +40,7 @@ async function api(path, options) {
   try { r = await fetch('/api/' + path, options); }
   catch { throw new Error('ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।'); }
   const data = await r.json().catch(() => null);
-  if (!r.ok) throw new Error(data?.error || 'সমস্যা হয়েছে, আবার চেষ্টা করুন।');
+  if (!r.ok) throw Object.assign(new Error(data?.error || 'সমস্যা হয়েছে, আবার চেষ্টা করুন।'), { status: r.status });
   return data;
 }
 const send = (method, path, body) =>
@@ -97,7 +99,11 @@ function card(p, job, soon) {
   e.append(icon('edit'));
   e.title = 'এডিট'; e.setAttribute('aria-label', 'এডিট: ' + nameOf(p));
   e.onclick = () => edit(p);
-  row.append(c, e);
+  const d = el('button', 'icon del');
+  d.append(icon('trash'));
+  d.title = 'মুছুন'; d.setAttribute('aria-label', 'মুছুন: ' + nameOf(p));
+  d.onclick = () => askDelete(p);
+  row.append(c, e, d);
   body.append(el('h2', '', nameOf(p)));
   if (p.cat) body.append(el('span', 'tag', p.cat));
   body.append(el('p', '', p.prompt || 'প্রম্পট লেখা হয়নি'), row);
@@ -120,9 +126,7 @@ async function copy(p) {
 }
 
 function view(p) {
-  current = p; armed = false;
-  $('vdel').textContent = 'মুছুন';
-  $('vdel').classList.remove('armed');
+  current = p;
   $('view').classList.toggle('noimg', !(p.show || p.img));
   $('vimg').parentElement.hidden = !(p.show || p.img);
   if (p.show || p.img) $('vimg').src = p.show || p.img;
@@ -212,7 +216,25 @@ function save(e) {
   sync(row.id);
 }
 
+function askDelete(p, error = '') {
+  asked = p;
+  $('view').close();
+  $('an').textContent = nameOf(p);
+  $('aerr').textContent = error;
+  $('apw').hidden = !!key || neverSaved(p.id);
+  $('pw').value = '';
+  if (!$('ask').open) $('ask').showModal();
+  ($('apw').hidden ? $('acancel') : $('pw')).focus();
+}
+const neverSaved = id => { const j = work.get(id); return !!j?.fresh && !j.running; };
+
 function remove(p) {
+  if (neverSaved(p.id)) { // exists only on this page
+    work.delete(p.id);
+    items = items.filter(i => i.id !== p.id);
+    draw();
+    return;
+  }
   const j = work.get(p.id) || {};
   j.gone = { p, at: items.findIndex(i => i.id === p.id) };
   work.set(p.id, j);
@@ -233,7 +255,11 @@ async function sync(id) {
     while (j.dirty) {
       j.dirty = false;
       const at = 'prompts?id=' + encodeURIComponent(id);
-      if (j.gone) { await api(at, { method: 'DELETE', keepalive: true }); continue; }
+      if (j.gone) {
+        await api(at, { method: 'DELETE', keepalive: true, headers: { 'X-Delete-Password': encodeURIComponent(key) } });
+        try { localStorage.setItem('deleteKey', key); } catch { /* asked again next visit */ }
+        continue;
+      }
       const { show, file, ...data } = j.row;
       if (file) {
         if (!file.url) {
@@ -251,10 +277,16 @@ async function sync(id) {
   } catch (x) {
     j.state = 'failed'; j.error = x.message;
     if (j.gone) {
-      items = items.toSpliced(j.gone.at, 0, j.gone.p);
+      const { p, at } = j.gone;
+      items = items.toSpliced(at, 0, p);
       j.gone = null;
       if (!j.row) work.delete(id);
-      toast('মোছা যায়নি। ' + x.message);
+      if (x.status === 401 || x.status === 503) {
+        key = '';
+        try { localStorage.removeItem('deleteKey'); } catch { /* was never stored */ }
+        if ($('form').open) toast('মোছা যায়নি। ' + x.message); // do not cover what is being written
+        else askDelete(p, x.message);
+      } else toast('মোছা যায়নি। ' + x.message);
     }
   }
   j.running = false;
@@ -273,15 +305,22 @@ $('vimg').onerror = () => { $('vimg').parentElement.hidden = true; $('view').cla
 $('vclose').onclick = () => $('view').close();
 $('vcopy').onclick = () => copy(current);
 $('vedit').onclick = () => edit(current);
-$('vdel').onclick = () => {
-  if (!armed) { armed = true; $('vdel').classList.add('armed'); $('vdel').textContent = 'নিশ্চিত? আবার চাপুন'; return; }
-  $('view').close();
-  remove(current);
+$('vdel').onclick = () => askDelete(current);
+$('acancel').onclick = () => $('ask').close();
+$('af').onsubmit = e => {
+  e.preventDefault();
+  if (!$('apw').hidden) {
+    if (!$('pw').value) { $('aerr').textContent = 'পাসওয়ার্ড দিন।'; $('pw').focus(); return; }
+    key = $('pw').value;
+  }
+  $('ask').close();
+  remove(asked);
 };
 addEventListener('beforeunload', e => { if (work.size) e.preventDefault(); });
 addEventListener('online', () => { for (const [id, j] of work) if (j.state === 'failed') sync(id); });
 
 addEventListener('paste', e => {
+  if ($('ask').open) return;
   const f = [...e.clipboardData?.files || []].find(f => f.type.startsWith('image/'));
   if (f) { e.preventDefault(); take(f); return; }
   const t = e.clipboardData?.getData('text/plain');
@@ -292,7 +331,7 @@ addEventListener('paste', e => {
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => {
   const f = e.dataTransfer?.files?.[0];
-  if (f) { e.preventDefault(); take(f); }
+  if (f) { e.preventDefault(); if (!$('ask').open) take(f); }
 });
 
 // The last list shows at once; the server's list replaces it when it arrives.

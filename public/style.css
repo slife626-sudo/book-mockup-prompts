@@ -102,7 +102,7 @@ label small{font-size:15px;font-weight:400;color:var(--soft)}
 #vtext mark{background:none;color:var(--blue);font-weight:700}
 .info .foot{flex-wrap:wrap;margin-top:auto;padding-top:16px}
 #vcopy{flex:1 0 100%}#vedit,#vdel{flex:1}
-#vdel{color:var(--red)}#vdel:hover,#vdel.armed{background:var(--red-tint);border-color:var(--red)}
+#vdel{color:var(--red)}#vdel:hover,.del:hover{background:var(--red-tint);border-color:var(--red)}
 
 @media(max-width:760px){
 .bar .wrap{grid-template-columns:1fr auto;gap:10px 12px}
@@ -120,3 +120,8 @@ label small{font-size:15px;font-weight:400;color:var(--soft)}
 .job.failed{background:var(--red-tint);color:var(--red)}
 .job button{min-height:36px;color:var(--ink)}
 @keyframes spin{to{rotate:1turn}}
+.del:hover{color:var(--red)}
+#ask{width:min(440px,calc(100vw - 24px));padding:24px}
+#ask h2{font-size:22px}#ask h2+p{margin-top:8px;color:var(--soft);overflow-wrap:anywhere}#an{color:var(--ink)}
+#ask .foot{justify-content:flex-end;margin-top:20px}
+button.danger{background:var(--red);border-color:var(--red);color:light-dark(#fff,#0e111b)}

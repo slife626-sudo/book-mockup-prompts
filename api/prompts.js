@@ -5,6 +5,7 @@ import { fail, json, open } from '../lib/http.js';
 
 const COLS = 'id, name, cat, prompt, img, w, h';
 const BLOB = /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\//;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const idOf = req => new URL(req.url, 'http://localhost').searchParams.get('id') || '';
 
 async function dropImage(url) {
@@ -21,7 +22,8 @@ async function fields(req) {
   if (img && !BLOB.test(img) && !/^\/seed\/[\w-]+\.webp$/.test(img)) return null;
   const prompt = text(b.prompt, 20000);
   if (!prompt && !img) return null;
-  return [text(b.name, 300), text(b.cat, 100), prompt, img, size(b.w), size(b.h)];
+  const id = UUID.test(b.id) ? b.id : randomUUID();
+  return { id, f: [text(b.name, 300), text(b.cat, 100), prompt, img, size(b.w), size(b.h)] };
 }
 
 export const GET = open(async () => {
@@ -30,21 +32,24 @@ export const GET = open(async () => {
 });
 
 export const POST = open(async req => {
-  const f = await fields(req);
-  if (!f) return fail('প্রম্পট অথবা ছবি, অন্তত একটি দিন।');
+  const b = await fields(req);
+  if (!b) return fail('প্রম্পট অথবা ছবি, অন্তত একটি দিন।');
+  // The page picks the id, so a retry after a lost answer does not add a second copy.
   const { rows } = await query(
     `insert into prompts (id, name, cat, prompt, img, w, h)
-     values ($1, $2, $3, $4, $5, $6, $7) returning ${COLS}`, [randomUUID(), ...f]);
+     values ($1, $2, $3, $4, $5, $6, $7)
+     on conflict (id) do update set name = $2, cat = $3, prompt = $4, img = $5, w = $6, h = $7
+     returning ${COLS}`, [b.id, ...b.f]);
   return json(rows[0], 201);
 });
 
 export const PUT = open(async req => {
-  const f = await fields(req);
-  if (!f) return fail('প্রম্পট অথবা ছবি, অন্তত একটি দিন।');
+  const b = await fields(req);
+  if (!b) return fail('প্রম্পট অথবা ছবি, অন্তত একটি দিন।');
   const { rows } = await query(
     `with old as (select img from prompts where id = $1)
      update prompts set name = $2, cat = $3, prompt = $4, img = $5, w = $6, h = $7
-     where id = $1 returning ${COLS}, (select img from old) as old_img`, [idOf(req), ...f]);
+     where id = $1 returning ${COLS}, (select img from old) as old_img`, [idOf(req), ...b.f]);
   if (!rows.length) return fail('প্রম্পটটি আর নেই।', 404);
   const { old_img, ...row } = rows[0];
   if (old_img !== row.img) await dropImage(old_img);

@@ -114,3 +114,9 @@ label small{font-size:15px;font-weight:400;color:var(--soft)}
 .two{grid-template-columns:1fr}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.job{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 16px;background:var(--tint);color:var(--blue);font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.job.saving::before{content:"";width:14px;height:14px;border:2px solid;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
+.job.failed{background:var(--red-tint);color:var(--red)}
+.job button{min-height:36px;color:var(--ink)}
+@keyframes spin{to{rotate:1turn}}

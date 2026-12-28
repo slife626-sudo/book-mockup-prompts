@@ -4,8 +4,12 @@ const MAX_UPLOAD = 4.4e6;
 
 let items = [], ready = false, cat = '';
 let current = null, editing = null;
-let picked = null; // {b, w, h, url}; url is set once uploaded, so a retry does not upload again
-let busy = false, armed = false, toastTimer, previewUrl = '';
+let picked = null; // {blob: promise, w, h, show, url}; url is set once uploaded, so a retry does not upload again
+let pick = 0; // numbers each image choice, so a slow one cannot land in the wrong form
+let armed = false, toastTimer;
+const work = new Map();    // id → {state, error, row, fresh, gone, running, dirty}: changes not on the server yet
+const touched = new Set(); // ids changed on this page; the local copy is newer than a list still loading
+const cards = new WeakMap();
 
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -38,7 +42,11 @@ async function api(path, options) {
   return data;
 }
 const send = (method, path, body) =>
-  api(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  {
+  const json = JSON.stringify(body);
+  // keepalive lets it finish after the page closes; browsers cap that at 64 KB
+  return api(path, { method, headers: { 'Content-Type': 'application/json' }, body: json, keepalive: json.length < 15000 });
+};
 
 const nameOf = p => p.name || p.prompt.trim().split(/\s+/).slice(0, 6).join(' ') || 'নামহীন মোকাপ';
 const cats = () => [...new Set(items.map(p => p.cat).filter(Boolean))];
@@ -56,7 +64,12 @@ function draw() {
   }));
   const list = items.filter(p => (!cat || p.cat === cat) &&
     (!q || [p.name, p.prompt, p.cat].join(' ').toLowerCase().includes(q)));
-  $('grid').replaceChildren(...list.map(card));
+  $('grid').replaceChildren(...list.map((p, i) => {
+    const j = work.get(p.id), sig = j ? j.state + j.error : '';
+    let c = cards.get(p);
+    if (c?.sig !== sig) cards.set(p, c = { sig, node: card(p, j, i < 4) }); // unchanged cards are reused
+    return c.node;
+  }));
   if (!ready) return;
   $('empty').hidden = !!list.length;
   $('add2').hidden = !!items.length;
@@ -65,15 +78,15 @@ function draw() {
     : 'মোকাপের ছবি কপি করে এই পেজে Ctrl+V চাপুন, ফর্ম নিজেই খুলে যাবে।';
 }
 
-function card(p) {
+function card(p, job, soon) {
   const a = el('article'), pic = el('button', 'pic'), body = el('div', 'body'), row = el('div', 'row');
   pic.setAttribute('aria-label', 'বড় করে দেখুন: ' + nameOf(p));
-  if (p.img) {
+  if (p.show || p.img) {
     const i = el('img');
-    i.loading = 'lazy'; i.alt = nameOf(p);
+    i.loading = soon ? 'eager' : 'lazy'; i.decoding = 'async'; i.alt = nameOf(p);
     if (p.w) { i.width = p.w; i.height = p.h; }
     i.onerror = () => pic.replaceChildren(el('span', '', 'ছবি পাওয়া যায়নি'));
-    i.src = p.img;
+    i.src = p.show || p.img;
     pic.append(i);
   } else pic.append(el('span', '', 'ছবি নেই'));
   pic.onclick = () => view(p);
@@ -89,6 +102,15 @@ function card(p) {
   if (p.cat) body.append(el('span', 'tag', p.cat));
   body.append(el('p', '', p.prompt || 'প্রম্পট লেখা হয়নি'), row);
   a.append(pic, body);
+  if (job) {
+    const s = el('div', 'job ' + job.state, job.state === 'failed' ? 'সেভ হয়নি। ' + job.error : 'সেভ হচ্ছে…');
+    if (job.state === 'failed') {
+      const again = el('button', '', 'আবার চেষ্টা করুন');
+      again.onclick = () => sync(p.id);
+      s.append(again);
+    }
+    pic.after(s);
+  }
   return a;
 }
 
@@ -101,9 +123,9 @@ function view(p) {
   current = p; armed = false;
   $('vdel').textContent = 'মুছুন';
   $('vdel').classList.remove('armed');
-  $('view').classList.toggle('noimg', !p.img);
-  $('vimg').parentElement.hidden = !p.img;
-  if (p.img) $('vimg').src = p.img;
+  $('view').classList.toggle('noimg', !(p.show || p.img));
+  $('vimg').parentElement.hidden = !(p.show || p.img);
+  if (p.show || p.img) $('vimg').src = p.show || p.img;
   $('vn').textContent = nameOf(p);
   $('vc').textContent = p.cat;
   // [208]-style parts are the ones people replace with their own numbers
@@ -112,9 +134,9 @@ function view(p) {
 }
 
 function edit(p) {
-  if (busy) return;
   $('view').close();
-  editing = p || null; picked = null;
+  editing = p || null; picked = null; pick++;
+  $('save').disabled = false;
   $('err').textContent = '';
   $('ft').textContent = p ? 'প্রম্পট এডিট' : 'নতুন প্রম্পট';
   $('prompt').value = p?.prompt || '';
@@ -123,7 +145,7 @@ function edit(p) {
   $('cl').replaceChildren(...[...new Set([...cats(), ...TYPES])].map(c => {
     const o = el('option'); o.value = c; return o;
   }));
-  preview(p?.img || '');
+  preview(p?.show || p?.img || '');
   if (!$('form').open) $('form').showModal();
   $('prompt').focus();
 }
@@ -136,76 +158,128 @@ function preview(u) {
 
 const toBlob = (canvas, type) => new Promise(r => canvas.toBlob(r, type, .88));
 
-async function take(file) {
-  if (!file || busy) return;
-  if (!$('form').open) edit();
-  $('err').textContent = '';
-  $('save').disabled = true; // saving before the image is ready would drop it
-  try {
-    const m = await createImageBitmap(file), k = Math.min(1, 1800 / Math.max(m.width, m.height));
-    let b = file, w = m.width, h = m.height;
-    if (k < 1 || file.size > 2e6 || !/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
-      w = Math.max(1, Math.round(w * k)); h = Math.max(1, Math.round(h * k));
-      const c = el('canvas'); c.width = w; c.height = h;
-      c.getContext('2d').drawImage(m, 0, 0, w, h);
-      b = await toBlob(c, 'image/webp');
-      if (b?.type !== 'image/webp') b = await toBlob(c, 'image/jpeg'); // Safari cannot write WebP
-    }
-    if (!b || b.size > MAX_UPLOAD) throw 0;
-    picked = { b, w, h };
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    preview(previewUrl = URL.createObjectURL(b));
-  } catch { $('err').textContent = 'এই ছবিটি নেওয়া যায়নি। JPG, PNG বা WebP দিন।'; }
-  $('save').disabled = false;
+const MAX_SIDE = 1600;
+async function shrink(file, m) {
+  const k = Math.min(1, MAX_SIDE / Math.max(m.width, m.height));
+  const keep = file.type === 'image/gif' ? MAX_UPLOAD // drawing would drop the animation
+    : k === 1 && /^image\/(png|jpeg|webp)$/.test(file.type) ? 4e5 : 0;
+  if (file.size <= keep) return file;
+  const c = el('canvas');
+  c.width = Math.max(1, Math.round(m.width * k)); c.height = Math.max(1, Math.round(m.height * k));
+  c.getContext('2d').drawImage(m, 0, 0, c.width, c.height);
+  let b = await toBlob(c, 'image/webp');
+  if (b?.type !== 'image/webp') b = await toBlob(c, 'image/jpeg'); // Safari cannot write WebP
+  if (!b || b.size > MAX_UPLOAD) throw new Error('ছবিটি অনেক বড়, ছোট করে দিন।');
+  return b;
 }
 
-async function save(e) {
-  e.preventDefault();
-  if (busy) return;
-  const old = editing, prompt = $('prompt').value.trim();
-  if (!prompt && !picked && !old?.img) { $('err').textContent = 'প্রম্পট অথবা ছবি, অন্তত একটি দিন।'; return; }
-  busy = true;
-  $('save').disabled = true; $('save').textContent = 'সেভ হচ্ছে…'; $('err').textContent = '';
+async function take(file) {
+  if (!file) return;
+  if (!$('form').open) edit();
+  const n = ++pick;
+  $('err').textContent = '';
+  $('save').disabled = true; // saving before the image is read would drop it
   try {
-    const d = { prompt, name: $('name').value.trim(), cat: $('cat').value.trim(), img: old?.img || '', w: old?.w || 0, h: old?.h || 0 };
-    if (picked) {
-      picked.url ||= (await api('upload', { method: 'POST', headers: { 'Content-Type': picked.b.type }, body: picked.b })).url;
-      Object.assign(d, { img: picked.url, w: picked.w, h: picked.h });
+    const m = await createImageBitmap(file);
+    if (n !== pick) return;
+    picked = { blob: shrink(file, m), w: m.width, h: m.height, show: URL.createObjectURL(file) };
+    picked.blob.catch(() => {}); // reported when the save needs it
+    preview(picked.show);
+  } catch { if (n === pick) $('err').textContent = 'এই ছবিটি নেওয়া যায়নি। JPG, PNG বা WebP দিন।'; }
+  if (n === pick) $('save').disabled = false;
+}
+
+const put = row => { items = items.map(p => (p.id === row.id ? row : p)); };
+function remember() {
+  const rows = items.filter(p => !work.has(p.id)).map(({ show, file, ...p }) => p);
+  try { localStorage.setItem('prompts', JSON.stringify(rows)); } catch { /* full or blocked: only the instant start is lost */ }
+}
+
+// Shows the change at once and sends it in the background.
+function save(e) {
+  e.preventDefault();
+  const old = editing, prompt = $('prompt').value.trim(), file = picked || old?.file;
+  if (!prompt && !file && !old?.img) { $('err').textContent = 'প্রম্পট অথবা ছবি, অন্তত একটি দিন।'; return; }
+  const row = {
+    id: old?.id || crypto.randomUUID(), prompt, name: $('name').value.trim(), cat: $('cat').value.trim(),
+    img: old?.img || '', w: file?.w || old?.w || 0, h: file?.h || old?.h || 0, show: file?.show, file,
+  };
+  if (old) put(row); else items = [row, ...items];
+  const j = work.get(row.id) || { fresh: !old };
+  j.row = row;
+  work.set(row.id, j);
+  $('form').close();
+  sync(row.id);
+}
+
+function remove(p) {
+  const j = work.get(p.id) || {};
+  j.gone = { p, at: items.findIndex(i => i.id === p.id) };
+  work.set(p.id, j);
+  items = items.filter(i => i.id !== p.id);
+  sync(p.id);
+}
+
+// One request at a time per prompt; a change made meanwhile is sent right after.
+async function sync(id) {
+  const j = work.get(id);
+  if (!j) return;
+  touched.add(id);
+  j.dirty = true;
+  if (j.running) return;
+  j.running = true; j.state = 'saving'; j.error = '';
+  draw();
+  try {
+    while (j.dirty) {
+      j.dirty = false;
+      const at = 'prompts?id=' + encodeURIComponent(id);
+      if (j.gone) { await api(at, { method: 'DELETE', keepalive: true }); continue; }
+      const { show, file, ...data } = j.row;
+      if (file) {
+        if (!file.url) {
+          const b = await file.blob;
+          file.url = (await api('upload', { method: 'POST', headers: { 'Content-Type': b.type }, body: b })).url;
+        }
+        data.img = file.url;
+      }
+      const saved = await (j.fresh ? send('POST', 'prompts', data) : send('PUT', at, data));
+      j.fresh = false;
+      if (!j.dirty) put({ ...saved, show, file });
     }
-    const row = await (old ? send('PUT', 'prompts?id=' + encodeURIComponent(old.id), d) : send('POST', 'prompts', d));
-    items = old ? items.map(p => (p.id === row.id ? row : p)) : [row, ...items];
-    draw();
-    $('form').close();
-    toast('✓ সেভ হয়েছে');
+    work.delete(id);
+    toast(j.gone ? 'মুছে ফেলা হয়েছে' : '✓ সেভ হয়েছে');
   } catch (x) {
-    $('err').textContent = 'সেভ হয়নি। ' + x.message;
+    j.state = 'failed'; j.error = x.message;
+    if (j.gone) {
+      items = items.toSpliced(j.gone.at, 0, j.gone.p);
+      j.gone = null;
+      if (!j.row) work.delete(id);
+      toast('মোছা যায়নি। ' + x.message);
+    }
   }
-  busy = false;
-  $('save').disabled = false; $('save').textContent = 'সেভ করুন';
+  j.running = false;
+  remember();
+  draw();
 }
 
 $('add').onclick = $('add2').onclick = () => edit();
 $('q').oninput = draw;
 $('f').onsubmit = save;
-$('cancel').onclick = () => { if (!busy) $('form').close(); };
-$('form').oncancel = e => { if (busy) e.preventDefault(); };
+$('cancel').onclick = () => $('form').close();
+$('form').onclose = () => { pick++; };
 $('file').onchange = e => { take(e.target.files[0]); e.target.value = ''; };
 $('view').onclick = e => { if (e.target === $('view')) $('view').close(); }; // the backdrop
 $('vimg').onerror = () => { $('vimg').parentElement.hidden = true; $('view').classList.add('noimg'); };
 $('vclose').onclick = () => $('view').close();
 $('vcopy').onclick = () => copy(current);
 $('vedit').onclick = () => edit(current);
-$('vdel').onclick = async () => {
+$('vdel').onclick = () => {
   if (!armed) { armed = true; $('vdel').classList.add('armed'); $('vdel').textContent = 'নিশ্চিত? আবার চাপুন'; return; }
-  const p = current;
-  $('vdel').disabled = true;
-  try {
-    await api('prompts?id=' + encodeURIComponent(p.id), { method: 'DELETE' });
-    items = items.filter(i => i.id !== p.id);
-    $('view').close(); draw(); toast('মুছে ফেলা হয়েছে');
-  } catch (x) { toast('মোছা যায়নি। ' + x.message); }
-  $('vdel').disabled = false;
+  $('view').close();
+  remove(current);
 };
+addEventListener('beforeunload', e => { if (work.size) e.preventDefault(); });
+addEventListener('online', () => { for (const [id, j] of work) if (j.state === 'failed') sync(id); });
 
 addEventListener('paste', e => {
   const f = [...e.clipboardData?.files || []].find(f => f.type.startsWith('image/'));
@@ -221,14 +295,26 @@ addEventListener('drop', e => {
   if (f) { e.preventDefault(); take(f); }
 });
 
-$('grid').replaceChildren(...Array.from({ length: 4 }, () => {
+// The last list shows at once; the server's list replaces it when it arrives.
+try { items = JSON.parse(localStorage.getItem('prompts')) || []; } catch { items = []; }
+if (items.length) { ready = true; draw(); }
+else $('grid').replaceChildren(...Array.from({ length: 4 }, () => {
   const a = el('article', 'ghost'), b = el('div', 'body');
   a.setAttribute('aria-hidden', 'true');
   b.append(el('i'), el('i'));
   a.append(el('div', 'pic'), b);
   return a;
 }));
-api('prompts').then(rows => { items = rows; ready = true; draw(); }, x => {
+api('prompts').then(rows => {
+  const mine = new Map(items.filter(p => touched.has(p.id)).map(p => [p.id, p]));
+  const old = new Map(items.map(p => [p.id, p])), had = new Set(rows.map(p => p.id));
+  const same = (a, b) => a && Object.keys(b).every(k => a[k] === b[k]);
+  items = [...[...mine.values()].filter(p => !had.has(p.id)),
+    ...rows.filter(p => !touched.has(p.id) || mine.has(p.id))
+      .map(p => mine.get(p.id) || (same(old.get(p.id), p) ? old.get(p.id) : p))];
+  ready = true; remember(); draw();
+}, x => {
+  if (items.length) { toast('নতুন তালিকা আনা যায়নি। ' + x.message); return; }
   $('grid').replaceChildren(); $('empty').hidden = false;
   $('eh').textContent = 'প্রম্পট লোড হয়নি'; $('ep').textContent = x.message;
 });

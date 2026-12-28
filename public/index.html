@@ -50,11 +50,11 @@
 </div>
 </dialog>
 <dialog id="ask" aria-labelledby="at"><form id="af">
-<h2 id="at">প্রম্পটটি মুছবেন?</h2>
-<p><b id="an"></b> স্থায়ীভাবে মুছে যাবে, আর ফেরানো যাবে না।</p>
-<div id="apw"><input type="text" name="username" value="delete" autocomplete="username" hidden><label for="pw">মোছার পাসওয়ার্ড</label><input id="pw" type="password" autocomplete="current-password"></div>
+<h2 id="at"></h2>
+<p><b id="an"></b><span id="note"></span></p>
+<div id="apw"><input type="text" name="username" value="admin" autocomplete="username" hidden><label for="pw">পাসওয়ার্ড</label><input id="pw" type="password" autocomplete="current-password"></div>
 <p class="err" id="aerr" role="alert"></p>
-<div class="row foot"><button type="button" id="acancel">বাতিল</button><button class="danger" id="ago">মুছে ফেলুন</button></div>
+<div class="row foot"><button type="button" id="acancel">বাতিল</button><button id="ago"></button></div>
 </form></dialog>
 <div id="toast" role="status" popover="manual"></div>
 <script type="module" src="/app.js"></script>

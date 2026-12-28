@@ -7,8 +7,8 @@ let current = null, editing = null;
 let picked = null; // {blob: promise, w, h, show, url}; url is set once uploaded, so a retry does not upload again
 let pick = 0; // numbers each image choice, so a slow one cannot land in the wrong form
 let toastTimer, asked = null;
-let key = ''; // the delete password, kept on this device once the server has accepted it
-try { key = localStorage.getItem('deleteKey') || ''; } catch { /* blocked: ask each visit */ }
+let key = ''; // the edit and delete password, kept on this device once the server has accepted it
+try { key = localStorage.getItem('password') || ''; } catch { /* blocked: ask each visit */ }
 const work = new Map();    // id → {state, error, row, fresh, gone, running, dirty}: changes not on the server yet
 const touched = new Set(); // ids changed on this page; the local copy is newer than a list still loading
 const cards = new WeakMap();
@@ -43,11 +43,12 @@ async function api(path, options) {
   if (!r.ok) throw Object.assign(new Error(data?.error || 'সমস্যা হয়েছে, আবার চেষ্টা করুন।'), { status: r.status });
   return data;
 }
+const pass = () => ({ 'X-Password': encodeURIComponent(key) });
 const send = (method, path, body) =>
   {
   const json = JSON.stringify(body);
   // keepalive lets it finish after the page closes; browsers cap that at 64 KB
-  return api(path, { method, headers: { 'Content-Type': 'application/json' }, body: json, keepalive: json.length < 15000 });
+  return api(path, { method, headers: { 'Content-Type': 'application/json', ...pass() }, body: json, keepalive: json.length < 15000 });
 };
 
 const nameOf = p => p.name || p.prompt.trim().split(/\s+/).slice(0, 6).join(' ') || 'নামহীন মোকাপ';
@@ -98,7 +99,7 @@ function card(p, job, soon) {
   const e = el('button', 'icon');
   e.append(icon('edit'));
   e.title = 'এডিট'; e.setAttribute('aria-label', 'এডিট: ' + nameOf(p));
-  e.onclick = () => edit(p);
+  e.onclick = () => askEdit(p, () => edit(p));
   const d = el('button', 'icon del');
   d.append(icon('trash'));
   d.title = 'মুছুন'; d.setAttribute('aria-label', 'মুছুন: ' + nameOf(p));
@@ -112,7 +113,7 @@ function card(p, job, soon) {
     const s = el('div', 'job ' + job.state, job.state === 'failed' ? 'সেভ হয়নি। ' + job.error : 'সেভ হচ্ছে…');
     if (job.state === 'failed') {
       const again = el('button', '', 'আবার চেষ্টা করুন');
-      again.onclick = () => sync(p.id);
+      again.onclick = () => askEdit(p, () => sync(p.id));
       s.append(again);
     }
     pic.after(s);
@@ -216,15 +217,27 @@ function save(e) {
   sync(row.id);
 }
 
-function askDelete(p, error = '') {
-  asked = p;
+// Opens the small dialog: a password, a confirmation, or both. `then` runs once the password is known to be right.
+function ask({ p, title, note = '', go, danger = false, error = '', then }) {
+  asked = then;
   $('view').close();
+  $('at').textContent = title;
   $('an').textContent = nameOf(p);
+  $('note').textContent = note;
   $('aerr').textContent = error;
+  $('ago').textContent = go;
+  $('ago').className = danger ? 'danger' : 'main';
   $('apw').hidden = !!key || neverSaved(p.id);
   $('pw').value = '';
   if (!$('ask').open) $('ask').showModal();
   ($('apw').hidden ? $('acancel') : $('pw')).focus();
+}
+const askDelete = (p, error) => ask({ p, error, title: 'প্রম্পটটি মুছবেন?', note: ' স্থায়ীভাবে মুছে যাবে, আর ফেরানো যাবে না।', go: 'মুছে ফেলুন', danger: true, then: () => remove(p) });
+const askEdit = (p, then) => (key || neverSaved(p.id) ? then()
+  : ask({ p, title: 'এডিট করতে পাসওয়ার্ড দিন', go: 'এগিয়ে যান', then }));
+function setKey(k) {
+  key = k;
+  try { k ? localStorage.setItem('password', k) : localStorage.removeItem('password'); } catch { /* asked again next visit */ }
 }
 const neverSaved = id => { const j = work.get(id); return !!j?.fresh && !j.running; };
 
@@ -256,8 +269,7 @@ async function sync(id) {
       j.dirty = false;
       const at = 'prompts?id=' + encodeURIComponent(id);
       if (j.gone) {
-        await api(at, { method: 'DELETE', keepalive: true, headers: { 'X-Delete-Password': encodeURIComponent(key) } });
-        try { localStorage.setItem('deleteKey', key); } catch { /* asked again next visit */ }
+        await api(at, { method: 'DELETE', keepalive: true, headers: pass() });
         continue;
       }
       const { show, file, ...data } = j.row;
@@ -269,24 +281,24 @@ async function sync(id) {
         data.img = file.url;
       }
       const saved = await (j.fresh ? send('POST', 'prompts', data) : send('PUT', at, data));
+      // an earlier try did reach the server, and the text was changed since: send that as an edit
+      if (j.fresh && ['name', 'cat', 'prompt', 'img'].some(k => saved[k] !== data[k])) j.dirty = true;
       j.fresh = false;
       if (!j.dirty) put({ ...saved, show, file });
     }
     work.delete(id);
     toast(j.gone ? 'মুছে ফেলা হয়েছে' : '✓ সেভ হয়েছে');
   } catch (x) {
+    const denied = x.status === 401 || x.status === 503;
+    if (denied) setKey('');
     j.state = 'failed'; j.error = x.message;
     if (j.gone) {
       const { p, at } = j.gone;
       items = items.toSpliced(at, 0, p);
       j.gone = null;
       if (!j.row) work.delete(id);
-      if (x.status === 401 || x.status === 503) {
-        key = '';
-        try { localStorage.removeItem('deleteKey'); } catch { /* was never stored */ }
-        if ($('form').open) toast('মোছা যায়নি। ' + x.message); // do not cover what is being written
-        else askDelete(p, x.message);
-      } else toast('মোছা যায়নি। ' + x.message);
+      if (denied && !$('form').open) askDelete(p, x.message); // never over a form being filled in
+      else toast('মোছা যায়নি। ' + x.message);
     }
   }
   j.running = false;
@@ -304,20 +316,31 @@ $('view').onclick = e => { if (e.target === $('view')) $('view').close(); }; // 
 $('vimg').onerror = () => { $('vimg').parentElement.hidden = true; $('view').classList.add('noimg'); };
 $('vclose').onclick = () => $('view').close();
 $('vcopy').onclick = () => copy(current);
-$('vedit').onclick = () => edit(current);
+$('vedit').onclick = () => askEdit(current, () => edit(current));
 $('vdel').onclick = () => askDelete(current);
 $('acancel').onclick = () => $('ask').close();
-$('af').onsubmit = e => {
+$('ask').onclose = () => { asked = null; };
+$('af').onsubmit = async e => {
   e.preventDefault();
+  const then = asked;
   if (!$('apw').hidden) {
-    if (!$('pw').value) { $('aerr').textContent = 'পাসওয়ার্ড দিন।'; $('pw').focus(); return; }
-    key = $('pw').value;
+    const typed = $('pw').value;
+    if (!typed) { $('aerr').textContent = 'পাসওয়ার্ড দিন।'; $('pw').focus(); return; }
+    $('aerr').textContent = ''; $('ago').disabled = true;
+    try {
+      await api('password', { method: 'POST', headers: { 'X-Password': encodeURIComponent(typed) } });
+      setKey(typed);
+    } catch (x) {
+      if (asked === then) { $('aerr').textContent = x.message; $('pw').select(); }
+      return;
+    } finally { $('ago').disabled = false; }
+    if (asked !== then) return; // cancelled while checking
   }
   $('ask').close();
-  remove(asked);
+  then();
 };
 addEventListener('beforeunload', e => { if (work.size) e.preventDefault(); });
-addEventListener('online', () => { for (const [id, j] of work) if (j.state === 'failed') sync(id); });
+addEventListener('online', () => { for (const [id, j] of work) if (j.state === 'failed' && (key || j.fresh)) sync(id); });
 
 addEventListener('paste', e => {
   if ($('ask').open) return;

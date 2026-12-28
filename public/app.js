@@ -100,11 +100,7 @@ function card(p, job, soon) {
   e.append(icon('edit'));
   e.title = 'এডিট'; e.setAttribute('aria-label', 'এডিট: ' + nameOf(p));
   e.onclick = () => askEdit(p, () => edit(p));
-  const d = el('button', 'icon del');
-  d.append(icon('trash'));
-  d.title = 'মুছুন'; d.setAttribute('aria-label', 'মুছুন: ' + nameOf(p));
-  d.onclick = () => askDelete(p);
-  row.append(c, e, d);
+  row.append(c, e);
   body.append(el('h2', '', nameOf(p)));
   if (p.cat) body.append(el('span', 'tag', p.cat));
   body.append(el('p', '', p.prompt || 'প্রম্পট লেখা হয়নি'), row);

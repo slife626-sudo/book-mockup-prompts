@@ -80,6 +80,7 @@ function draw() {
   $('add2').hidden = !!items.length;
   $('eh').textContent = items.length ? 'কিছু পাওয়া যায়নি' : 'এখনো কোনো প্রম্পট নেই';
   $('ep').textContent = items.length ? 'অন্য শব্দ দিয়ে খুঁজুন বা "সব" বাছুন।'
+    : matchMedia('(hover:none)').matches ? 'নিচের বোতামে চেপে ছবি ও প্রম্পট যোগ করুন।'
     : 'মোকাপের ছবি কপি করে এই পেজে Ctrl+V চাপুন, ফর্ম নিজেই খুলে যাবে।';
 }
 
@@ -359,6 +360,24 @@ $('form').onclose = () => { pick++; };
 $('file').onchange = e => { take(e.target.files[0]); e.target.value = ''; };
 $('view').onclick = e => { if (e.target === $('view')) $('view').close(); }; // the backdrop
 $('vimg').onerror = () => { $('vimg').parentElement.hidden = true; $('view').classList.add('noimg'); };
+// Phones have no Ctrl+V, so a button reads the clipboard.
+$('paste').hidden = !navigator.clipboard?.read;
+$('paste').onclick = async () => {
+  const n = pick;
+  let file, denied = false;
+  $('err').textContent = '';
+  try {
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find(t => t.startsWith('image/'));
+      if (type) { file = await item.getType(type); break; }
+    }
+  } catch (x) { denied = x.name === 'NotAllowedError'; }
+  if (n !== pick || !$('form').open) return; // closed or another image chosen meanwhile
+  if (file) take(file);
+  else $('err').textContent = denied ? 'ব্রাউজার কপি করা ছবি পড়ার অনুমতি দেয়নি। অনুমতি দিন, অথবা ওপরের ঘরে চেপে গ্যালারি থেকে ছবিটি বাছুন।'
+    : 'কপি করা কোনো ছবি পাওয়া যায়নি। ছবিটি আবার কপি করুন, অথবা ওপরের ঘরে চেপে গ্যালারি থেকে বাছুন।';
+  if (!file) $('err').scrollIntoView({ block: 'center' });
+};
 $('vclose').onclick = () => $('view').close();
 $('vcopy').onclick = () => copyText(filledPrompt(), '✓ প্রম্পট কপি হয়েছে');
 $('vlink').onclick = () => copyText(linkTo(current.id), '✓ লিংক কপি হয়েছে');

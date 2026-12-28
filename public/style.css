@@ -136,3 +136,6 @@ label small{font-size:15px;font-weight:400;color:var(--soft)}
 #ask h2{font-size:22px}#ask h2+p{margin-top:8px;color:var(--soft);overflow-wrap:anywhere}#an{color:var(--ink)}
 #ask .foot{justify-content:flex-end;margin-top:20px}
 button.danger{background:var(--red);border-color:var(--red);color:light-dark(#fff,#0e111b)}
+#paste{width:100%;margin-top:10px}
+.touch{display:none}
+@media(hover:none){.mouse{display:none}.touch{display:inline}#drop{padding:16px}}

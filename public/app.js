@@ -13,6 +13,13 @@ const el = (tag, cls, text) => {
   if (text != null) e.textContent = text;
   return e;
 };
+const icon = name => {
+  const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), u = document.createElementNS(NS, 'use');
+  s.setAttribute('class', 'i'); s.setAttribute('aria-hidden', 'true');
+  u.setAttribute('href', '#i-' + name);
+  s.append(u);
+  return s;
+};
 const toast = text => {
   const t = $('toast');
   t.textContent = text;
@@ -37,10 +44,12 @@ const nameOf = p => p.name || p.prompt.trim().split(/\s+/).slice(0, 6).join(' ')
 const cats = () => [...new Set(items.map(p => p.cat).filter(Boolean))];
 
 function draw() {
+  if (!ready && !items.length) return; // keep the loading or error state
   const q = $('q').value.trim().toLowerCase(), all = cats();
   if (cat && !all.includes(cat)) cat = '';
   $('cats').replaceChildren(...(all.length ? ['', ...all] : []).map(c => {
     const b = el('button', '', c || 'সব');
+    b.append(el('span', '', (c ? items.filter(p => p.cat === c) : items).length.toLocaleString('bn')));
     b.setAttribute('aria-pressed', c === cat);
     b.onclick = () => { cat = c; draw(); };
     return b;
@@ -63,13 +72,17 @@ function card(p) {
     const i = el('img');
     i.loading = 'lazy'; i.alt = nameOf(p);
     if (p.w) { i.width = p.w; i.height = p.h; }
+    i.onerror = () => pic.replaceChildren(el('span', '', 'ছবি পাওয়া যায়নি'));
     i.src = p.img;
     pic.append(i);
   } else pic.append(el('span', '', 'ছবি নেই'));
   pic.onclick = () => view(p);
-  const c = el('button', 'main', 'প্রম্পট কপি');
+  const c = el('button', 'copy');
+  c.append(icon('copy'), 'প্রম্পট কপি');
   c.onclick = () => copy(p);
-  const e = el('button', '', 'এডিট');
+  const e = el('button', 'icon');
+  e.append(icon('edit'));
+  e.title = 'এডিট'; e.setAttribute('aria-label', 'এডিট: ' + nameOf(p));
   e.onclick = () => edit(p);
   row.append(c, e);
   body.append(el('h2', '', nameOf(p)));
@@ -87,11 +100,14 @@ async function copy(p) {
 function view(p) {
   current = p; armed = false;
   $('vdel').textContent = 'মুছুন';
-  $('vimg').hidden = !p.img;
+  $('vdel').classList.remove('armed');
+  $('view').classList.toggle('noimg', !p.img);
+  $('vimg').parentElement.hidden = !p.img;
   if (p.img) $('vimg').src = p.img;
   $('vn').textContent = nameOf(p);
   $('vc').textContent = p.cat;
-  $('vtext').textContent = p.prompt || 'প্রম্পট লেখা হয়নি';
+  // [208]-style parts are the ones people replace with their own numbers
+  $('vtext').replaceChildren(...(p.prompt || 'প্রম্পট লেখা হয়নি').split(/(\[[^\[\]\n]{1,60}\])/).map((t, i) => (i % 2 ? el('mark', '', t) : t)));
   if (!$('view').open) $('view').showModal();
 }
 
@@ -174,11 +190,13 @@ $('f').onsubmit = save;
 $('cancel').onclick = () => { if (!busy) $('form').close(); };
 $('form').oncancel = e => { if (busy) e.preventDefault(); };
 $('file').onchange = e => { take(e.target.files[0]); e.target.value = ''; };
+$('view').onclick = e => { if (e.target === $('view')) $('view').close(); }; // the backdrop
+$('vimg').onerror = () => { $('vimg').parentElement.hidden = true; $('view').classList.add('noimg'); };
 $('vclose').onclick = () => $('view').close();
 $('vcopy').onclick = () => copy(current);
 $('vedit').onclick = () => edit(current);
 $('vdel').onclick = async () => {
-  if (!armed) { armed = true; $('vdel').textContent = 'নিশ্চিত? আবার চাপুন'; return; }
+  if (!armed) { armed = true; $('vdel').classList.add('armed'); $('vdel').textContent = 'নিশ্চিত? আবার চাপুন'; return; }
   const p = current;
   $('vdel').disabled = true;
   try {
@@ -203,6 +221,14 @@ addEventListener('drop', e => {
   if (f) { e.preventDefault(); take(f); }
 });
 
+$('grid').replaceChildren(...Array.from({ length: 4 }, () => {
+  const a = el('article', 'ghost'), b = el('div', 'body');
+  a.setAttribute('aria-hidden', 'true');
+  b.append(el('i'), el('i'));
+  a.append(el('div', 'pic'), b);
+  return a;
+}));
 api('prompts').then(rows => { items = rows; ready = true; draw(); }, x => {
+  $('grid').replaceChildren(); $('empty').hidden = false;
   $('eh').textContent = 'প্রম্পট লোড হয়নি'; $('ep').textContent = x.message;
 });

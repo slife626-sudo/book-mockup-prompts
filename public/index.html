@@ -3,31 +3,50 @@
 <title>বই মোকাপ প্রম্পট গ্যালারি</title>
 <meta name="description" content="বইয়ের মোকাপ বানানোর প্রম্পট ও তার প্রিভিউ ছবি এক জায়গায়।">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📘</text></svg>">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Bangla:wght@400;600;700&display=swap">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#171b28" media="(prefers-color-scheme:dark)">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/anek-bangla-bengali.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
 </head><body>
-<header><div class="wrap">
-<div class="top"><h1>বই মোকাপ প্রম্পট</h1><div class="row"><button class="main" id="add">+ নতুন প্রম্পট</button></div></div>
-<input id="q" type="search" placeholder="নাম বা প্রম্পটের শব্দ দিয়ে খুঁজুন" aria-label="খুঁজুন">
+<svg hidden>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V6a2 2 0 0 1 2-2h9v1"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 18 5-5 3 3 4-4 5 5"/></symbol>
+</svg>
+<header class="bar"><div class="wrap">
+<a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true"><use href="/icon.svg#m"/></svg>বই মোকাপ প্রম্পট</a>
+<div class="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input id="q" type="search" placeholder="নাম বা প্রম্পটের শব্দ দিয়ে খুঁজুন" aria-label="খুঁজুন"></div>
+<button class="main" id="add"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>নতুন প্রম্পট</button>
 </div></header>
 <main class="wrap">
-<div id="cats"></div>
-<div id="empty"><h2 id="eh">লোড হচ্ছে…</h2><p id="ep"></p><button class="main" id="add2" hidden>প্রথম প্রম্পট যোগ করুন</button></div>
+<h1>বইয়ের মোকাপ বানানোর প্রম্পট</h1>
+<p class="lead">পছন্দের মোকাপ বেছে প্রম্পট কপি করুন, তারপর নিজের বইয়ের প্রচ্ছদ দিয়ে ব্যবহার করুন।</p>
+<div id="cats" role="group" aria-label="ধরন"></div>
+<div id="empty" hidden><h2 id="eh"></h2><p id="ep"></p><button class="main" id="add2" hidden>প্রথম প্রম্পট যোগ করুন</button></div>
 <div id="grid"></div>
 </main>
 <dialog id="form" aria-labelledby="ft"><form id="f">
-<h2 id="ft">নতুন প্রম্পট</h2>
-<label id="drop" for="file"><img id="prev" alt="বাছাই করা প্রিভিউ" hidden><b id="dt">প্রিভিউ ছবি দিন</b>কপি করে Ctrl+V চাপুন, টেনে আনুন, বা এখানে ক্লিক করুন<input id="file" type="file" accept="image/*"></label>
+<div class="head"><h2 id="ft">নতুন প্রম্পট</h2></div>
+<label id="drop" for="file"><img id="prev" alt="বাছাই করা প্রিভিউ" hidden><svg class="i" aria-hidden="true"><use href="#i-image"/></svg><b id="dt">প্রিভিউ ছবি দিন</b>কপি করে Ctrl+V চাপুন, টেনে আনুন, বা এখানে ক্লিক করুন<input id="file" type="file" accept="image/*"></label>
 <label for="prompt">প্রম্পট</label><textarea id="prompt" maxlength="20000" placeholder="মোকাপের প্রম্পট এখানে পেস্ট করুন"></textarea>
-<label for="name">নাম (না দিলেও চলবে)</label><input id="name" maxlength="300" placeholder="যেমন: কাঠের টেবিলে হার্ডকভার">
-<label for="cat">ধরন (না দিলেও চলবে)</label><input id="cat" maxlength="100" list="cl" placeholder="যেমন: হার্ডকভার"><datalist id="cl"></datalist>
+<div class="two">
+<div><label for="name">নাম <small>(না দিলেও চলবে)</small></label><input id="name" maxlength="300" placeholder="যেমন: কাঠের টেবিলে হার্ডকভার"></div>
+<div><label for="cat">ধরন <small>(না দিলেও চলবে)</small></label><input id="cat" maxlength="100" list="cl" placeholder="যেমন: হার্ডকভার"><datalist id="cl"></datalist></div>
+</div>
 <p class="err" id="err" role="alert"></p>
-<div class="row foot"><button class="main" id="save">সেভ করুন</button><button type="button" id="cancel">বাতিল</button></div>
+<div class="row foot"><button type="button" id="cancel">বাতিল</button><button class="main" id="save">সেভ করুন</button></div>
 </form></dialog>
 <dialog id="view" aria-labelledby="vn">
-<img id="vimg" alt="মোকাপের প্রিভিউ"><h2 id="vn"></h2><span class="tag" id="vc"></span><div id="vtext"></div>
-<div class="row foot"><button class="main" id="vcopy">প্রম্পট কপি</button><button id="vedit">এডিট</button><button id="vdel">মুছুন</button><button id="vclose">বন্ধ করুন</button></div>
+<div class="stage"><img id="vimg" alt="মোকাপের প্রিভিউ"></div>
+<div class="info">
+<div class="head"><div><h2 id="vn"></h2><span class="tag" id="vc"></span></div><button class="icon" id="vclose" aria-label="বন্ধ করুন"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+<h3>প্রম্পট</h3><div id="vtext" tabindex="0"></div>
+<div class="row foot"><button class="main" id="vcopy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>প্রম্পট কপি</button><button id="vedit"><svg class="i" aria-hidden="true"><use href="#i-edit"/></svg>এডিট</button><button id="vdel">মুছুন</button></div>
+</div>
 </dialog>
 <div id="toast" role="status" popover="manual"></div>
 <script type="module" src="/app.js"></script>

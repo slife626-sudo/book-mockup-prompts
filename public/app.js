@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 const TYPES = ['হার্ডকভার', 'পেপারব্যাক', 'বইয়ের স্তূপ', 'হাতে ধরা বই', 'থ্রিডি', 'ফেসবুক পোস্ট'];
 const MAX_UPLOAD = 4.4e6;
 
-let items = [], ready = false, admin = false, cat = '';
+let items = [], ready = false, cat = '';
 let current = null, editing = null;
 let picked = null; // {b, w, h, url}; url is set once uploaded, so a retry does not upload again
 let busy = false, armed = false, toastTimer, previewUrl = '';
@@ -27,8 +27,7 @@ async function api(path, options) {
   try { r = await fetch('/api/' + path, options); }
   catch { throw new Error('ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।'); }
   const data = await r.json().catch(() => null);
-  if (r.status === 401 && path !== 'login') setAdmin(false);
-  if (!r.ok) throw Object.assign(new Error(data?.error || 'সমস্যা হয়েছে, আবার চেষ্টা করুন।'), { status: r.status });
+  if (!r.ok) throw new Error(data?.error || 'সমস্যা হয়েছে, আবার চেষ্টা করুন।');
   return data;
 }
 const send = (method, path, body) =>
@@ -36,15 +35,6 @@ const send = (method, path, body) =>
 
 const nameOf = p => p.name || p.prompt.trim().split(/\s+/).slice(0, 6).join(' ') || 'নামহীন মোকাপ';
 const cats = () => [...new Set(items.map(p => p.cat).filter(Boolean))];
-
-function setAdmin(on) {
-  admin = on;
-  $('add').hidden = !on;
-  $('auth').hidden = false;
-  $('auth').textContent = on ? 'লগআউট' : 'লগইন';
-  $('vedit').hidden = $('vdel').hidden = !on;
-  draw();
-}
 
 function draw() {
   const q = $('q').value.trim().toLowerCase(), all = cats();
@@ -60,10 +50,10 @@ function draw() {
   $('grid').replaceChildren(...list.map(card));
   if (!ready) return;
   $('empty').hidden = !!list.length;
-  $('add2').hidden = !!items.length || !admin;
+  $('add2').hidden = !!items.length;
   $('eh').textContent = items.length ? 'কিছু পাওয়া যায়নি' : 'এখনো কোনো প্রম্পট নেই';
   $('ep').textContent = items.length ? 'অন্য শব্দ দিয়ে খুঁজুন বা "সব" বাছুন।'
-    : admin ? 'মোকাপের ছবি কপি করে এই পেজে Ctrl+V চাপুন, ফর্ম নিজেই খুলে যাবে।' : '';
+    : 'মোকাপের ছবি কপি করে এই পেজে Ctrl+V চাপুন, ফর্ম নিজেই খুলে যাবে।';
 }
 
 function card(p) {
@@ -79,12 +69,9 @@ function card(p) {
   pic.onclick = () => view(p);
   const c = el('button', 'main', 'প্রম্পট কপি');
   c.onclick = () => copy(p);
-  row.append(c);
-  if (admin) {
-    const e = el('button', '', 'এডিট');
-    e.onclick = () => edit(p);
-    row.append(e);
-  }
+  const e = el('button', '', 'এডিট');
+  e.onclick = () => edit(p);
+  row.append(c, e);
   body.append(el('h2', '', nameOf(p)));
   if (p.cat) body.append(el('span', 'tag', p.cat));
   body.append(el('p', '', p.prompt || 'প্রম্পট লেখা হয়নি'), row);
@@ -108,15 +95,8 @@ function view(p) {
   if (!$('view').open) $('view').showModal();
 }
 
-function login() {
-  $('lerr').textContent = '';
-  if (!$('login').open) $('login').showModal();
-  $('pw').focus();
-}
-
 function edit(p) {
   if (busy) return;
-  if (!admin) return login();
   $('view').close();
   editing = p || null; picked = null;
   $('err').textContent = '';
@@ -142,7 +122,6 @@ const toBlob = (canvas, type) => new Promise(r => canvas.toBlob(r, type, .88));
 
 async function take(file) {
   if (!file || busy) return;
-  if (!admin) return login();
   if (!$('form').open) edit();
   $('err').textContent = '';
   $('save').disabled = true; // saving before the image is ready would drop it
@@ -184,7 +163,6 @@ async function save(e) {
     toast('✓ সেভ হয়েছে');
   } catch (x) {
     $('err').textContent = 'সেভ হয়নি। ' + x.message;
-    if (x.status === 401) login(); // the form stays open underneath, with its text
   }
   busy = false;
   $('save').disabled = false; $('save').textContent = 'সেভ করুন';
@@ -211,27 +189,11 @@ $('vdel').onclick = async () => {
   $('vdel').disabled = false;
 };
 
-$('auth').onclick = async () => {
-  if (!admin) return login();
-  try { await api('login', { method: 'DELETE' }); setAdmin(false); } catch (x) { toast(x.message); }
-};
-$('lcancel').onclick = () => $('login').close();
-$('lf').onsubmit = async e => {
-  e.preventDefault();
-  $('lgo').disabled = true; $('lerr').textContent = '';
-  try {
-    await send('POST', 'login', { password: $('pw').value });
-    $('pw').value = ''; $('login').close(); setAdmin(true);
-  } catch (x) { $('lerr').textContent = x.message; }
-  $('lgo').disabled = false;
-};
-
 addEventListener('paste', e => {
-  if ($('login').open) return;
   const f = [...e.clipboardData?.files || []].find(f => f.type.startsWith('image/'));
   if (f) { e.preventDefault(); take(f); return; }
   const t = e.clipboardData?.getData('text/plain');
-  if (t && admin && !$('form').open && !$('view').open && !/INPUT|TEXTAREA/.test(e.target.tagName)) {
+  if (t && !$('form').open && !$('view').open && !/INPUT|TEXTAREA/.test(e.target.tagName)) {
     e.preventDefault(); edit(); $('prompt').value = t;
   }
 });
@@ -241,7 +203,6 @@ addEventListener('drop', e => {
   if (f) { e.preventDefault(); take(f); }
 });
 
-api('login').then(d => setAdmin(d.admin), () => setAdmin(false));
 api('prompts').then(rows => { items = rows; ready = true; draw(); }, x => {
   $('eh').textContent = 'প্রম্পট লোড হয়নি'; $('ep').textContent = x.message;
 });

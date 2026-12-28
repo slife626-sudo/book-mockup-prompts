@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { del } from '@vercel/blob';
 import { query } from '../lib/db.js';
-import { adminOnly, fail, json, open } from '../lib/http.js';
+import { fail, json, open } from '../lib/http.js';
 
 const COLS = 'id, name, cat, prompt, img, w, h';
 const BLOB = /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\//;
@@ -29,7 +29,7 @@ export const GET = open(async () => {
   return json(rows);
 });
 
-export const POST = adminOnly(async req => {
+export const POST = open(async req => {
   const f = await fields(req);
   if (!f) return fail('প্রম্পট অথবা ছবি, অন্তত একটি দিন।');
   const { rows } = await query(
@@ -38,7 +38,7 @@ export const POST = adminOnly(async req => {
   return json(rows[0], 201);
 });
 
-export const PUT = adminOnly(async req => {
+export const PUT = open(async req => {
   const f = await fields(req);
   if (!f) return fail('প্রম্পট অথবা ছবি, অন্তত একটি দিন।');
   const { rows } = await query(
@@ -51,7 +51,7 @@ export const PUT = adminOnly(async req => {
   return json(row);
 });
 
-export const DELETE = adminOnly(async req => {
+export const DELETE = open(async req => {
   const { rows } = await query('delete from prompts where id = $1 returning img', [idOf(req)]);
   if (rows.length) await dropImage(rows[0].img);
   return json({ ok: true });

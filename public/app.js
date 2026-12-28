@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const TYPES = ['হার্ডকভার', 'পেপারব্যাক', 'বইয়ের স্তূপ', 'হাতে ধরা বই', 'থ্রিডি', 'ফেসবুক পোস্ট'];
 const MAX_UPLOAD = 4.4e6;
 
+let shown = []; // the cards on screen, in order
 let items = [], ready = false, cat = '';
 let current = null, editing = null;
 let picked = null; // {blob: promise, w, h, show, url}; url is set once uploaded, so a retry does not upload again
@@ -67,6 +68,7 @@ function draw() {
   }));
   const list = items.filter(p => (!cat || p.cat === cat) &&
     (!q || [p.name, p.prompt, p.cat].join(' ').toLowerCase().includes(q)));
+  shown = list;
   $('grid').replaceChildren(...list.map((p, i) => {
     const j = work.get(p.id), sig = j ? j.state + j.error : '';
     let c = cards.get(p);
@@ -117,9 +119,52 @@ function card(p, job, soon) {
   return a;
 }
 
-async function copy(p) {
-  try { await navigator.clipboard.writeText(p.prompt); toast('✓ প্রম্পট কপি হয়েছে'); }
-  catch { view(p); getSelection().selectAllChildren($('vtext')); toast('লেখা সিলেক্ট করা আছে, Ctrl+C চাপুন'); }
+async function copyText(text, done) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { // the clipboard is blocked: the old way, from inside an open dialog so it can take focus
+    const t = el('textarea'), back = document.activeElement;
+    t.value = text;
+    ($('view').open ? $('view') : document.body).append(t);
+    t.select();
+    const ok = document.execCommand('copy');
+    t.remove(); back?.focus();
+    if (!ok) { toast('কপি করা যায়নি। ব্রাউজারে কপির অনুমতি দিন।'); return; }
+  }
+  toast(done);
+}
+const copy = p => copyText(p.prompt, '✓ প্রম্পট কপি হয়েছে');
+
+// Shows the prompt with its [208]-style parts as fields to fill in.
+function showPrompt(text) {
+  const parts = (text || 'প্রম্পট লেখা হয়নি').split(/\[([^\[\]\n]{1,60})\]/);
+  $('hint').hidden = parts.length < 2;
+  $('vtext').replaceChildren(...parts.map((t, i) => {
+    if (i % 2 === 0) return t;
+    const f = el('input');
+    const fit = () => { f.style.width = Math.max(2, f.value.length) + 2 + 'ch'; };
+    f.value = f.defaultValue = t; f.oninput = fit; fit();
+    f.setAttribute('aria-label', 'আপনার মান, এখন ' + t);
+    f.onfocus = () => f.select();
+    return f;
+  }));
+}
+// The brackets go back in; a field left empty keeps its first value.
+const filledPrompt = () => [...$('vtext').childNodes]
+  .map(n => (n.nodeName === 'INPUT' ? '[' + (n.value.trim() || n.defaultValue) + ']' : n.textContent)).join('');
+
+const linkTo = id => location.origin + location.pathname + '#' + encodeURIComponent(id);
+function step(by) {
+  const i = shown.findIndex(p => p.id === current.id), p = shown[i + by];
+  if (i >= 0 && p) view(p);
+}
+// Opens the prompt named in the address, for links people send each other.
+function openLinked(final) {
+  let id = '';
+  try { id = decodeURIComponent(location.hash.slice(1)); } catch { /* not one of ours */ }
+  if (!id || $('view').open || $('form').open) return;
+  const p = items.find(p => p.id === id);
+  if (p) view(p);
+  else if (final) { history.replaceState(null, '', location.pathname); toast('এই প্রম্পটটি আর নেই।'); }
 }
 
 function view(p) {
@@ -129,8 +174,12 @@ function view(p) {
   if (p.show || p.img) $('vimg').src = p.show || p.img;
   $('vn').textContent = nameOf(p);
   $('vc').textContent = p.cat;
-  // [208]-style parts are the ones people replace with their own numbers
-  $('vtext').replaceChildren(...(p.prompt || 'প্রম্পট লেখা হয়নি').split(/(\[[^\[\]\n]{1,60}\])/).map((t, i) => (i % 2 ? el('mark', '', t) : t)));
+  showPrompt(p.prompt);
+  const at = shown.findIndex(i => i.id === p.id);
+  $('vprev').hidden = $('vnext').hidden = shown.length < 2 || at < 0;
+  $('vprev').disabled = at <= 0;
+  $('vnext').disabled = at === shown.length - 1;
+  history.replaceState(null, '', '#' + encodeURIComponent(p.id));
   if (!$('view').open) $('view').showModal();
 }
 
@@ -311,7 +360,17 @@ $('file').onchange = e => { take(e.target.files[0]); e.target.value = ''; };
 $('view').onclick = e => { if (e.target === $('view')) $('view').close(); }; // the backdrop
 $('vimg').onerror = () => { $('vimg').parentElement.hidden = true; $('view').classList.add('noimg'); };
 $('vclose').onclick = () => $('view').close();
-$('vcopy').onclick = () => copy(current);
+$('vcopy').onclick = () => copyText(filledPrompt(), '✓ প্রম্পট কপি হয়েছে');
+$('vlink').onclick = () => copyText(linkTo(current.id), '✓ লিংক কপি হয়েছে');
+$('vprev').onclick = () => step(-1);
+$('vnext').onclick = () => step(1);
+$('view').onkeydown = e => {
+  if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'ArrowLeft') step(-1);
+  if (e.key === 'ArrowRight') step(1);
+};
+$('view').onclose = () => { if (!$('view').open) history.replaceState(null, '', location.pathname); };
+addEventListener('hashchange', () => openLinked(true));
 $('vedit').onclick = () => askEdit(current, () => edit(current));
 $('vdel').onclick = () => askDelete(current);
 $('acancel').onclick = () => $('ask').close();
@@ -355,7 +414,7 @@ addEventListener('drop', e => {
 
 // The last list shows at once; the server's list replaces it when it arrives.
 try { items = JSON.parse(localStorage.getItem('prompts')) || []; } catch { items = []; }
-if (items.length) { ready = true; draw(); }
+if (items.length) { ready = true; draw(); openLinked(false); }
 else $('grid').replaceChildren(...Array.from({ length: 4 }, () => {
   const a = el('article', 'ghost'), b = el('div', 'body');
   a.setAttribute('aria-hidden', 'true');
@@ -370,7 +429,7 @@ api('prompts').then(rows => {
   items = [...[...mine.values()].filter(p => !had.has(p.id)),
     ...rows.filter(p => !touched.has(p.id) || mine.has(p.id))
       .map(p => mine.get(p.id) || (same(old.get(p.id), p) ? old.get(p.id) : p))];
-  ready = true; remember(); draw();
+  ready = true; remember(); draw(); openLinked(true);
 }, x => {
   if (items.length) { toast('নতুন তালিকা আনা যায়নি। ' + x.message); return; }
   $('grid').replaceChildren(); $('empty').hidden = false;
